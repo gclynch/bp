@@ -1,29 +1,51 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
-
-// page model
+using Microsoft.ApplicationInsights;
 
 namespace BPCalculator.Pages
 {
     public class BloodPressureModel : PageModel
     {
-        [BindProperty]                              // bound on POST
+        private readonly TelemetryClient _telemetryClient;
+
+        public BloodPressureModel(TelemetryClient telemetryClient)
+        {
+            _telemetryClient = telemetryClient;
+        }
+
+        [BindProperty]
         public BloodPressure BP { get; set; }
 
-        // setup initial data
+        // Setup initial data
         public void OnGet()
         {
-            BP = new BloodPressure() { Systolic = 100, Diastolic = 60 };
+            BP = new BloodPressure()
+            {
+                Systolic = 100,
+                Diastolic = 60
+            };
         }
 
         // POST, validate
         public IActionResult OnPost()
         {
-            // extra validation
+            // Extra validation
             if (!(BP.Systolic > BP.Diastolic))
             {
-                ModelState.AddModelError("", "Systolic must be greater than Diastolic");
+                ModelState.AddModelError("",
+                    "Systolic must be greater than Diastolic");
             }
+
+            // Application Insights telemetry
+            if (ModelState.IsValid)
+            {
+                _telemetryClient.TrackEvent("CalculationSuccessful");
+            }
+            else
+            {
+                _telemetryClient.TrackEvent("InvalidSubmission");
+            }
+
             return Page();
         }
     }
