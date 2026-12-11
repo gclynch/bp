@@ -94,3 +94,74 @@ jobs:
       - name: Logout from registry
         if: always()
         run: docker logout ghcr.io
+
+  deploy-azure:
+    name: Deploy to Azure
+    needs: publish-image
+
+    if: >
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/master' &&
+      github.repository == 'rorimaco/bp'
+
+    runs-on: ubuntu-latest
+
+    concurrency:
+      group: azure-production
+      cancel-in-progress: false
+
+    permissions:
+      contents: read
+      id-token: write
+
+    env:
+      AZURE_CORE_OUTPUT: none
+
+    steps:
+      - name: Authenticate to Azure using OIDC
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy container image
+        run: |
+          az containerapp update \
+            --name bloodpressure-calculator \
+            --resource-group bp-group-rg \
+            --image "ghcr.io/rorimaco/bp:${GITHUB_SHA}"
+
+      - name: Verify deployed image
+        run: |
+          IMAGE=$(az containerapp show \
+            --name bloodpressure-calculator \
+            --resource-group bp-group-rg \
+            --query "properties.template.containers[0].image" \
+            --output tsv)
+
+          if [ "$IMAGE" != "ghcr.io/rorimaco/bp:${GITHUB_SHA}" ]; then
+            echo "Incorrect deployment image"
+            exit 1
+          fi
+
+          echo "Correct image configured in Azure"
+
+      - name: Production smoke test
+        run: |
+          curl --fail \
+            --retry 12 \
+            --retry-delay 10 \
+            --retry-all-errors \
+            --max-time 30 \
+            "https://bloodpressure-calculator.bluemeadow-213d4a0e.francecentral.azurecontainerapps.io/" \
+            --output response.html
+
+          grep -q "Blood Pressure Scale" response.html
+          grep -q "BP Category Calculator" response.html
+
+          echo "Production smoke test passed"
+
+      - name: Azure logout
+        if: always()
+        run: az logout
