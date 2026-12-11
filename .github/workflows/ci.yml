@@ -30,6 +30,18 @@ jobs:
       - name: Restore dependencies
         run: dotnet restore
 
+      - name: Dependency security scan
+        run: |
+          set -o pipefail
+          dotnet list package --vulnerable --include-transitive 2>&1 | tee vulnerability-report.txt
+
+          if grep -qi "has the following vulnerable packages" vulnerability-report.txt; then
+            echo "Security gate failed: Vulnerable dependencies detected."
+            exit 1
+          fi
+
+          echo "Dependency security gate passed."
+
       - name: Build application
         run: dotnet build --configuration Release --no-restore
 
@@ -71,3 +83,10 @@ jobs:
         with:
           name: test-and-coverage-results
           path: TestResults/
+
+      - name: Upload security scan results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-security-report
+          path: vulnerability-report.txt
