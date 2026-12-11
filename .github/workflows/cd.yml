@@ -1,13 +1,17 @@
 name: Continuous Deployment
 
 on:
-  push:
-    branches:
-      - master
   pull_request:
     branches:
       - master
-  workflow_dispatch:
+
+  workflow_run:
+    workflows:
+      - Continuous Integration
+    types:
+      - completed
+    branches:
+      - master
 
 permissions:
   contents: read
@@ -15,11 +19,23 @@ permissions:
 jobs:
   docker-build:
     name: Build and Verify Docker Image
+
+    if: >
+      github.event_name == 'pull_request' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+
     runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Build Docker image
         run: docker build -t bp-calculator:latest .
@@ -51,3 +67,23 @@ jobs:
       - name: Stop application container
         if: always()
         run: docker rm -f bp-calculator
+
+      - name: Login to GitHub Container Registry
+        if: github.event_name == 'workflow_run'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag Docker image
+        if: github.event_name == 'workflow_run'
+        run: |
+          docker tag bp-calculator:latest ghcr.io/rorimaco/bp:latest
+          docker tag bp-calculator:latest ghcr.io/rorimaco/bp:${{ github.event.workflow_run.head_sha }}
+
+      - name: Publish Docker image
+        if: github.event_name == 'workflow_run'
+        run: |
+          docker push ghcr.io/rorimaco/bp:latest
+          docker push ghcr.io/rorimaco/bp:${{ github.event.workflow_run.head_sha }}
