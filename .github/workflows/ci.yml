@@ -47,10 +47,12 @@ jobs:
         run: |
           set -o pipefail
           dotnet list package --vulnerable --include-transitive 2>&1 | tee vulnerability-report.txt
+
           if grep -qi "has the following vulnerable packages" vulnerability-report.txt; then
             echo "Security gate failed: Vulnerable dependencies detected."
             exit 1
           fi
+
           echo "Dependency security gate passed."
 
       - name: Begin SonarCloud analysis
@@ -137,5 +139,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
 
     uses: ./.github/workflows/cd.yml
+
+    secrets: inherit
