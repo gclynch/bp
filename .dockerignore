@@ -1,0 +1,14 @@
+.git
+.github
+.vs
+.sonarqube
+**/bin
+**/obj
+**/TestResults
+**/*.user
+**/*.suo
+CoverageReport
+FreshCoverage
+TestResults
+.env
+.env.*
