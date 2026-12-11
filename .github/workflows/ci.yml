@@ -15,17 +15,28 @@ permissions:
 
 jobs:
   build-and-test:
-    name: Build, Test and Coverage
+    name: Build, Test, Security and Code Analysis
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '9.0.x'
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'zulu'
+
+      - name: Install SonarScanner
+        run: dotnet tool install --global dotnet-sonarscanner
 
       - name: Restore dependencies
         run: dotnet restore
@@ -42,6 +53,19 @@ jobs:
 
           echo "Dependency security gate passed."
 
+      - name: Begin SonarCloud analysis
+        if: github.ref == 'refs/heads/master' || github.event_name == 'pull_request'
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          dotnet sonarscanner begin \
+            /k:"rorimaco_bp" \
+            /o:"rorimaco" \
+            /d:sonar.host.url="https://sonarcloud.io" \
+            /d:sonar.token="$SONAR_TOKEN" \
+            /d:sonar.cs.opencover.reportsPaths="TestResults/**/coverage.opencover.xml" \
+            /d:sonar.qualitygate.wait=true
+
       - name: Build application
         run: dotnet build --configuration Release --no-restore
 
@@ -51,6 +75,8 @@ jobs:
           --collect:"XPlat Code Coverage"
           --results-directory TestResults
           --logger trx
+          --
+          DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura,opencover
 
       - name: Check minimum code coverage
         run: |
@@ -76,6 +102,14 @@ jobs:
 
           print("Coverage quality gate passed")
           PY
+
+      - name: Complete SonarCloud analysis
+        if: github.ref == 'refs/heads/master' || github.event_name == 'pull_request'
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          dotnet sonarscanner end \
+            /d:sonar.token="$SONAR_TOKEN"
 
       - name: Upload test and coverage results
         if: always()
