@@ -1,13 +1,11 @@
 name: Continuous Deployment
 
 on:
-  push:
-    branches:
-      - master
   pull_request:
     branches:
       - master
-  workflow_dispatch:
+
+  workflow_call:
 
 permissions:
   contents: read
@@ -19,7 +17,9 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
 
       - name: Build Docker image
         run: docker build -t bp-calculator:latest .
@@ -51,3 +51,46 @@ jobs:
       - name: Stop application container
         if: always()
         run: docker rm -f bp-calculator
+
+  publish-image:
+    name: Publish Docker Image
+    needs: docker-build
+
+    if: >
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/master' &&
+      github.repository == 'rorimaco/bp'
+
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Build release image
+        run: |
+          docker build \
+            -t ghcr.io/rorimaco/bp:latest \
+            -t ghcr.io/rorimaco/bp:${GITHUB_SHA} .
+
+      - name: Login to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io \
+            -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Publish Docker image
+        run: |
+          docker push ghcr.io/rorimaco/bp:latest
+          docker push ghcr.io/rorimaco/bp:${GITHUB_SHA}
+
+      - name: Logout from registry
+        if: always()
+        run: docker logout ghcr.io
