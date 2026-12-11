@@ -1,10 +1,10 @@
+
 name: Continuous Deployment
 
 on:
   pull_request:
     branches:
       - master
-
   workflow_call:
 
 permissions:
@@ -55,7 +55,6 @@ jobs:
   publish-image:
     name: Publish Docker Image
     needs: docker-build
-
     if: >
       github.event_name == 'push' &&
       github.ref == 'refs/heads/master' &&
@@ -98,7 +97,6 @@ jobs:
   deploy-azure:
     name: Deploy to Azure
     needs: publish-image
-
     if: >
       github.event_name == 'push' &&
       github.ref == 'refs/heads/master' &&
@@ -116,6 +114,9 @@ jobs:
 
     env:
       AZURE_CORE_OUTPUT: none
+      APP_NAME: bloodpressure-calculator
+      RESOURCE_GROUP: bp-group-rg
+      APP_URL: https://bloodpressure-calculator.bluemeadow-213d4a0e.francecentral.azurecontainerapps.io/
 
     steps:
       - name: Authenticate to Azure using OIDC
@@ -125,18 +126,47 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
+      - name: Verify existing production application
+        run: |
+          curl --fail --retry 5 --retry-delay 5 \
+            --retry-all-errors --max-time 30 \
+            "$APP_URL" --output existing.html
+
+          grep -q "Blood Pressure Scale" existing.html
+          grep -q "BP Category Calculator" existing.html
+
+          echo "Existing production application is healthy"
+
+      - name: Save previous working image
+        id: previous
+        run: |
+          IMAGE=$(az containerapp show \
+            --name "$APP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query "properties.template.containers[0].image" \
+            --output tsv)
+
+          if [ -z "$IMAGE" ] || [ "$IMAGE" = "None" ]; then
+            echo "Unable to identify previous image"
+            exit 1
+          fi
+
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "Previous image: $IMAGE"
+
       - name: Deploy container image
+        id: deployment
         run: |
           az containerapp update \
-            --name bloodpressure-calculator \
-            --resource-group bp-group-rg \
+            --name "$APP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
             --image "ghcr.io/rorimaco/bp:${GITHUB_SHA}"
 
       - name: Verify deployed image
         run: |
           IMAGE=$(az containerapp show \
-            --name bloodpressure-calculator \
-            --resource-group bp-group-rg \
+            --name "$APP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
             --query "properties.template.containers[0].image" \
             --output tsv)
 
@@ -149,18 +179,74 @@ jobs:
 
       - name: Production smoke test
         run: |
-          curl --fail \
-            --retry 12 \
-            --retry-delay 10 \
-            --retry-all-errors \
-            --max-time 30 \
-            "https://bloodpressure-calculator.bluemeadow-213d4a0e.francecentral.azurecontainerapps.io/" \
-            --output response.html
+          for attempt in {1..12}; do
+            if curl --fail --max-time 30 \
+              "$APP_URL" --output response.html \
+              && grep -q "Blood Pressure Scale" response.html \
+              && grep -q "BP Category Calculator" response.html; then
 
-          grep -q "Blood Pressure Scale" response.html
-          grep -q "BP Category Calculator" response.html
+              echo "Production smoke test passed"
+              exit 0
+            fi
 
-          echo "Production smoke test passed"
+            echo "Waiting for production: attempt $attempt"
+            sleep 10
+          done
+
+          echo "Production smoke test failed"
+          exit 1
+
+      - name: Automatically rollback failed deployment
+        id: rollback
+        if: >
+          failure() &&
+          steps.previous.outcome == 'success' &&
+          (steps.deployment.outcome == 'success' ||
+          steps.deployment.outcome == 'failure')
+
+        env:
+          PREVIOUS_IMAGE: ${{ steps.previous.outputs.image }}
+
+        run: |
+          echo "Deployment failed. Restoring previous image."
+
+          az containerapp update \
+            --name "$APP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --image "$PREVIOUS_IMAGE"
+
+          IMAGE=$(az containerapp show \
+            --name "$APP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query "properties.template.containers[0].image" \
+            --output tsv)
+
+          if [ "$IMAGE" != "$PREVIOUS_IMAGE" ]; then
+            echo "Rollback image verification failed"
+            exit 1
+          fi
+
+          echo "Previous image restored"
+
+      - name: Verify rollback recovery
+        if: ${{ always() && steps.rollback.outcome == 'success' }}
+        run: |
+          for attempt in {1..12}; do
+            if curl --fail --max-time 30 \
+              "$APP_URL" --output rollback.html \
+              && grep -q "Blood Pressure Scale" rollback.html \
+              && grep -q "BP Category Calculator" rollback.html; then
+
+              echo "Rollback successful. Application recovered."
+              exit 0
+            fi
+
+            echo "Waiting for recovery: attempt $attempt"
+            sleep 10
+          done
+
+          echo "Rollback recovery verification failed"
+          exit 1
 
       - name: Azure logout
         if: always()
