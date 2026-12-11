@@ -5,9 +5,11 @@ on:
     branches:
       - master
       - 'feature/**'
+
   pull_request:
     branches:
       - master
+
   workflow_dispatch:
 
 permissions:
@@ -45,12 +47,10 @@ jobs:
         run: |
           set -o pipefail
           dotnet list package --vulnerable --include-transitive 2>&1 | tee vulnerability-report.txt
-
           if grep -qi "has the following vulnerable packages" vulnerability-report.txt; then
             echo "Security gate failed: Vulnerable dependencies detected."
             exit 1
           fi
-
           echo "Dependency security gate passed."
 
       - name: Begin SonarCloud analysis
@@ -124,3 +124,18 @@ jobs:
         with:
           name: dependency-security-report
           path: vulnerability-report.txt
+
+  continuous-deployment:
+    name: Continuous Deployment
+    needs: build-and-test
+
+    if: >
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/master' &&
+      github.repository == 'rorimaco/bp'
+
+    permissions:
+      contents: read
+      packages: write
+
+    uses: ./.github/workflows/cd.yml
