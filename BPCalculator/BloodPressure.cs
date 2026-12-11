@@ -26,6 +26,10 @@ namespace BPCalculator
         [Range(DiastolicMin, DiastolicMax, ErrorMessage = "Invalid Diastolic Value")]
         public int Diastolic { get; set; }                      // mmHG
 
+        public double SystolicChart =>
+            (Systolic - DiastolicMin) * 100.0 / (SystolicMax - DiastolicMin);
+        public double DiastolicChart =>
+            (Diastolic - DiastolicMin) * 100.0 / (SystolicMax - DiastolicMin);
         // calculate BP category
         public BPCategory Category
         {
